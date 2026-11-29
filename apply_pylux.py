@@ -17,8 +17,9 @@ def need(s, old, new):
         sys.exit("TRECHO NAO ENCONTRADO:\n" + old)
     return s.replace(old, new, 1)
 
-# 1) AutoClicker
-shutil.copy(os.path.join(here, "AutoClicker.kt"), kt + "session/AutoClicker.kt")
+# 1) Arquivos novos
+for f in ("AutoClicker.kt", "McrEngine.kt", "McrMenu.kt"):
+    shutil.copy(os.path.join(here, f), kt + "session/" + f)
 
 # 2) StreamInput
 def p_input(s):
@@ -28,20 +29,38 @@ def p_input(s):
 
 	// MCR. PST
 	val autoClicker = AutoClicker { controllerStateUpdated() }
+	val macros = MacroEngine { controllerStateUpdated() }
 	private var autoClickerComboLatch = false
+	init { McrStore.loadAuto(context, autoClicker) }
+
+	private fun mcrToggle()
+	{
+		if(macros.playing)
+		{
+			macros.stop()
+			android.widget.Toast.makeText(context, "Macro parada", android.widget.Toast.LENGTH_SHORT).show()
+		}
+		else
+		{
+			autoClicker.toggle()
+			android.widget.Toast.makeText(context, if(autoClicker.enabled) "Auto-click ON" else "Auto-click OFF", android.widget.Toast.LENGTH_SHORT).show()
+		}
+	}
 """)
     s = need(s, "		return controllerState or touchControllerState or capturedTouchpadControllerState\n",
 """		val mcrResult = controllerState or touchControllerState or capturedTouchpadControllerState
+		macros.record(mcrResult)
 		mcrResult.buttons = mcrResult.buttons or autoClicker.mask
+		macros.applyTo(mcrResult)
 		return mcrResult
 """)
     s = need(s, """		when(event.keyCode)
 		{
 			KeyEvent.KEYCODE_BUTTON_L2 -> {""",
-"""		// MCR. PST: Volume+ liga/desliga o auto-clicker (funciona so com a tela)
+"""		// MCR. PST: Volume+ liga/desliga o auto-clicker (ou para a macro)
 		if(event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
 		{
-			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) autoClicker.toggle()
+			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) mcrToggle()
 			return true
 		}
 
@@ -63,7 +82,7 @@ def p_input(s):
 		// MCR. PST: L3+R3 juntos ligam/desligam o auto-clicker (controle fisico)
 		val mcrBoth = ControllerState.BUTTON_L3 or ControllerState.BUTTON_R3
 		val mcrComboDown = (keyControllerState.buttons and mcrBoth) == mcrBoth
-		if(mcrComboDown && !autoClickerComboLatch) autoClicker.toggle()
+		if(mcrComboDown && !autoClickerComboLatch) mcrToggle()
 		autoClickerComboLatch = mcrComboDown
 
 		processDpadTouch()
@@ -71,8 +90,34 @@ def p_input(s):
 		return true
 	}
 """)
+    s = need(s, """	fun release()
+	{
+""", """	fun release()
+	{
+		macros.stop()
+		autoClicker.stop()
+""")
     return s
 edit(kt + "session/StreamInput.kt", p_input)
+
+# 2b) StreamActivity: Volume- abre o menu
+def p_act(s):
+    return need(s,
+"	override fun dispatchKeyEvent(event: KeyEvent) = viewModel.input.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)\n",
+"""	private val mcrMenu by lazy { com.metallic.chiaki.session.McrMenu(this, viewModel.input) }
+
+	override fun dispatchKeyEvent(event: KeyEvent): Boolean
+	{
+		// MCR. PST: Volume- abre o menu
+		if(event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+		{
+			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) mcrMenu.show()
+			return true
+		}
+		return viewModel.input.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+	}
+""")
+edit(kt + "stream/StreamActivity.kt", p_act)
 
 # 3) pacote paralelo: nao conflita com o Pylux da Play Store
 edit(app + "build.gradle", lambda s: need(s,
