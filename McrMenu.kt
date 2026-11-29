@@ -1,271 +1,144 @@
-package com.metallic.chiaki.session
+# MCR. PST para Pylux. Rode na raiz do repo Pylux: python apply_pylux.py
+import sys, shutil, os, re, glob
+here = os.path.dirname(os.path.abspath(__file__))
+app = "android/app/"
+src = app + "src/main/"
+kt = src + "java/com/metallic/chiaki/"
 
-import android.content.Context
-import android.graphics.Typeface
-import android.text.InputType
-import android.view.ViewGroup
-import android.widget.EditText
-import android.widget.LinearLayout
-import android.widget.ScrollView
-import android.widget.TextView
-import android.widget.Toast
-import androidx.appcompat.app.AlertDialog
+def edit(path, fn):
+    s = open(path, encoding="utf-8").read()
+    n = fn(s)
+    if n == s:
+        sys.exit("PATCH FALHOU (nada mudou): " + path)
+    open(path, "w", encoding="utf-8").write(n)
 
-/** Menu do MCR. PST (abre com Volume- durante a stream). */
-class McrMenu(private val ctx: Context, private val input: StreamInput)
-{
-	private fun dp(v: Int) = (v * ctx.resources.displayMetrics.density).toInt()
+def need(s, old, new):
+    if old not in s:
+        sys.exit("TRECHO NAO ENCONTRADO:\n" + old)
+    return s.replace(old, new, 1)
 
-	private fun toast(msg: String) = Toast.makeText(ctx, msg, Toast.LENGTH_SHORT).show()
+# 1) Arquivos novos
+for f in ("AutoClicker.kt", "McrEngine.kt", "McrMenu.kt", "McrOverlay.kt"):
+    shutil.copy(os.path.join(here, f), kt + "session/" + f)
 
-	private fun column(): LinearLayout
+# 2) StreamInput
+def p_input(s):
+    if "autoClicker" in s: sys.exit("ja aplicado")
+    s = need(s, "	var controllerStateChangedCallback: ((ControllerState) -> Unit)? = null\n",
+"""	var controllerStateChangedCallback: ((ControllerState) -> Unit)? = null
+
+	// MCR. PST
+	val autoClicker = AutoClicker { controllerStateUpdated() }
+	val macros = MacroEngine { controllerStateUpdated() }
+	private var autoClickerComboLatch = false
+	init { McrStore.loadAuto(context, autoClicker) }
+
+	private fun mcrToggle()
 	{
-		val l = LinearLayout(ctx)
-		l.orientation = LinearLayout.VERTICAL
-		l.setPadding(dp(20), dp(12), dp(20), dp(4))
-		return l
-	}
-
-	private fun label(text: String): TextView
-	{
-		val t = TextView(ctx)
-		t.text = text
-		t.textSize = 12f
-		return t
-	}
-
-	private fun field(hint: String, value: String, numeric: Boolean): EditText
-	{
-		val e = EditText(ctx)
-		e.hint = hint
-		e.setText(value)
-		e.inputType = if(numeric) InputType.TYPE_CLASS_NUMBER else InputType.TYPE_CLASS_TEXT
-		return e
-	}
-
-	fun show()
-	{
-		val ac = input.autoClicker
-		val items = arrayOf(
-			if(ac.enabled) "Auto-click: LIGADO (tocar para desligar)" else "Auto-click: desligado (tocar para ligar)",
-			"Auto-click: botao (${McrScript.nameOf(ac.button)})",
-			"Auto-click: velocidade (${ac.intervalMs} ms, aperto ${ac.pressMs} ms)",
-			if(input.macros.recording) "PARAR gravacao" else "Gravar macro",
-			"Macros salvas",
-			"Novo script",
-			"PARAR TUDO"
-		)
-		AlertDialog.Builder(ctx)
-			.setTitle("MCR. PST")
-			.setItems(items) { _, which ->
-				when(which)
-				{
-					0 -> { ac.toggle(); toast(if(ac.enabled) "Auto-click ON" else "Auto-click OFF") }
-					1 -> chooseButton()
-					2 -> speedDialog()
-					3 -> if(input.macros.recording) finishRecording() else {
-						input.macros.startRecording()
-						toast("Gravando... jogue e depois abra o menu (Volume-) para parar")
-					}
-					4 -> listMacros()
-					5 -> editor("", "")
-					6 -> stopAll()
-				}
-			}
-			.setNegativeButton("Fechar", null)
-			.show()
-	}
-
-	private fun stopAll()
-	{
-		input.macros.stop()
-		input.autoClicker.stop()
-		toast("Tudo parado")
-	}
-
-	private fun chooseButton()
-	{
-		val names = McrScript.CANON.map { it.first }.toTypedArray()
-		AlertDialog.Builder(ctx)
-			.setTitle("Botao do auto-click")
-			.setItems(names) { _, which ->
-				input.autoClicker.button = McrScript.CANON[which].second
-				McrStore.saveAuto(ctx, input.autoClicker)
-				toast("Botao: ${names[which]}")
-			}
-			.show()
-	}
-
-	private fun speedDialog()
-	{
-		val ac = input.autoClicker
-		val col = column()
-		col.addView(label("Intervalo entre cliques (ms)"))
-		val fi = field("100", ac.intervalMs.toString(), true)
-		col.addView(fi)
-		col.addView(label("Tempo do botao apertado (ms)"))
-		val fp = field("40", ac.pressMs.toString(), true)
-		col.addView(fp)
-		AlertDialog.Builder(ctx)
-			.setTitle("Velocidade")
-			.setView(col)
-			.setPositiveButton("Salvar") { _, _ ->
-				val i = fi.text.toString().toLongOrNull() ?: 100L
-				val p = fp.text.toString().toLongOrNull() ?: 40L
-				ac.intervalMs = if(i < 20L) 20L else i
-				ac.pressMs = if(p < 10L) 10L else p
-				McrStore.saveAuto(ctx, ac)
-				toast("Salvo")
-			}
-			.setNegativeButton("Cancelar", null)
-			.show()
-	}
-
-	private fun finishRecording()
-	{
-		val script = input.macros.stopRecording()
-		if(script.isEmpty())
+		if(macros.playing)
 		{
-			toast("Nada foi gravado")
-			return
+			macros.stop()
+			android.widget.Toast.makeText(context, "Macro parada", android.widget.Toast.LENGTH_SHORT).show()
 		}
-		val col = column()
-		col.addView(label("Nome da macro"))
-		val name = field("minha_macro", "macro_" + (McrStore.names(ctx).size + 1), false)
-		col.addView(name)
-		AlertDialog.Builder(ctx)
-			.setTitle("Salvar gravacao")
-			.setView(col)
-			.setPositiveButton("Salvar") { _, _ ->
-				val n = name.text.toString().trim().ifEmpty { "macro" }
-				McrStore.save(ctx, n, script)
-				toast("Salvo: $n")
-			}
-			.setNegativeButton("Descartar", null)
-			.show()
-	}
-
-	private fun listMacros()
-	{
-		val names = McrStore.names(ctx)
-		if(names.isEmpty())
+		else
 		{
-			toast("Nenhuma macro salva ainda")
-			return
-		}
-		AlertDialog.Builder(ctx)
-			.setTitle("Macros salvas")
-			.setItems(names.toTypedArray()) { _, which -> macroActions(names[which]) }
-			.show()
-	}
-
-	private fun macroActions(name: String)
-	{
-		val opts = arrayOf("Rodar 1 vez", "Rodar em loop (ate parar)", "Rodar N vezes", "Editar", "Apagar")
-		AlertDialog.Builder(ctx)
-			.setTitle(name)
-			.setItems(opts) { _, which ->
-				when(which)
-				{
-					0 -> runScript(McrStore.get(ctx, name), 1)
-					1 -> runScript(McrStore.get(ctx, name), 0)
-					2 -> askLoops(name)
-					3 -> editor(name, McrStore.get(ctx, name))
-					4 -> { McrStore.delete(ctx, name); toast("Apagada") }
-				}
-			}
-			.show()
-	}
-
-	private fun askLoops(name: String)
-	{
-		val col = column()
-		col.addView(label("Quantas vezes?"))
-		val f = field("10", "10", true)
-		col.addView(f)
-		AlertDialog.Builder(ctx)
-			.setTitle(name)
-			.setView(col)
-			.setPositiveButton("Rodar") { _, _ ->
-				runScript(McrStore.get(ctx, name), f.text.toString().toIntOrNull() ?: 1)
-			}
-			.setNegativeButton("Cancelar", null)
-			.show()
-	}
-
-	private fun runScript(script: String, loops: Int)
-	{
-		try
-		{
-			val steps = McrScript.parse(script)
-			if(steps.isEmpty())
-			{
-				toast("Script vazio")
-				return
-			}
-			input.macros.play(steps, loops)
-			toast(if(loops <= 0) "Rodando em loop (Volume+ para parar)" else "Rodando (Volume+ para parar)")
-		}
-		catch(e: Exception)
-		{
-			AlertDialog.Builder(ctx).setTitle("Erro no script").setMessage(e.message ?: "erro").setPositiveButton("OK", null).show()
+			autoClicker.toggle()
+			android.widget.Toast.makeText(context, if(autoClicker.enabled) "Auto-click ON" else "Auto-click OFF", android.widget.Toast.LENGTH_SHORT).show()
 		}
 	}
-
-	private val help = "Comandos (um por linha, # = comentario):\n" +
-		"press X [ms] [pausa]   aperta e solta\n" +
-		"hold X+O ms   segura botoes\n" +
-		"wait ms   espera\n" +
-		"stick L|R x y ms   analogico, -100 a 100 (y+ = baixo)\n" +
-		"trigger L2|R2 % ms   gatilho 0-100\n" +
-		"repeat N ... end   repete o bloco\n" +
-		"Botoes: X O SQUARE TRIANGLE UP DOWN LEFT RIGHT L1 R1 L3 R3 OPTIONS SHARE PS TOUCHPAD"
-
-	private fun editor(name0: String, script0: String)
-	{
-		val col = column()
-		col.addView(label(help))
-		col.addView(label("Nome"))
-		val name = field("minha_macro", name0, false)
-		col.addView(name)
-		col.addView(label("Script"))
-		val body = EditText(ctx)
-		body.setText(if(script0.isEmpty()) "# exemplo: aperta X 10 vezes\nrepeat 10\n  press X 50 200\nend\n" else script0)
-		body.inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_MULTI_LINE or InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS
-		body.typeface = Typeface.MONOSPACE
-		body.textSize = 13f
-		body.minLines = 6
-		body.gravity = android.view.Gravity.TOP
-		col.addView(body, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
-		col.addView(label("Loops ao rodar (0 = infinito)"))
-		val loops = field("1", "1", true)
-		col.addView(loops)
-
-		val scroll = ScrollView(ctx)
-		scroll.addView(col)
-
-		fun saveNow(): String?
+""")
+    s = need(s, "		return controllerState or touchControllerState or capturedTouchpadControllerState\n",
+"""		val mcrResult = controllerState or touchControllerState or capturedTouchpadControllerState
+		macros.record(mcrResult)
+		mcrResult.buttons = mcrResult.buttons or autoClicker.mask
+		macros.applyTo(mcrResult)
+		return mcrResult
+""")
+    s = need(s, """		when(event.keyCode)
 		{
-			val n = name.text.toString().trim()
-			if(n.isEmpty())
-			{
-				toast("Dê um nome para salvar")
-				return null
-			}
-			McrStore.save(ctx, n, body.text.toString())
-			toast("Salvo: $n")
-			return n
+			KeyEvent.KEYCODE_BUTTON_L2 -> {""",
+"""		// MCR. PST: Volume+ liga/desliga o auto-clicker (ou para a macro)
+		if(event.keyCode == KeyEvent.KEYCODE_VOLUME_UP)
+		{
+			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) mcrToggle()
+			return true
 		}
 
-		AlertDialog.Builder(ctx)
-			.setTitle(if(name0.isEmpty()) "Novo script" else "Editar $name0")
-			.setView(scroll)
-			.setPositiveButton("Salvar e rodar") { _, _ ->
-				saveNow()
-				runScript(body.text.toString(), loops.text.toString().toIntOrNull() ?: 1)
+		when(event.keyCode)
+		{
+			KeyEvent.KEYCODE_BUTTON_L2 -> {""")
+    s = need(s, """				else -> this
 			}
-			.setNeutralButton("Salvar") { _, _ -> saveNow() }
-			.setNegativeButton("Cancelar", null)
-			.show()
+		}
+
+		processDpadTouch()
+		controllerStateUpdated()
+		return true
 	}
-}
+""", """				else -> this
+			}
+		}
+
+		// MCR. PST: L3+R3 juntos ligam/desligam o auto-clicker (controle fisico)
+		val mcrBoth = ControllerState.BUTTON_L3 or ControllerState.BUTTON_R3
+		val mcrComboDown = (keyControllerState.buttons and mcrBoth) == mcrBoth
+		if(mcrComboDown && !autoClickerComboLatch) mcrToggle()
+		autoClickerComboLatch = mcrComboDown
+
+		processDpadTouch()
+		controllerStateUpdated()
+		return true
+	}
+""")
+    s = need(s, """	fun release()
+	{
+""", """	fun release()
+	{
+		macros.stop()
+		autoClicker.stop()
+""")
+    return s
+edit(kt + "session/StreamInput.kt", p_input)
+
+# 2b) StreamActivity: painel flutuante; Volume- minimiza/expande
+def p_act(s):
+    s = need(s,
+"	override fun dispatchKeyEvent(event: KeyEvent) = viewModel.input.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)\n",
+"""	private val mcrMenu by lazy { com.metallic.chiaki.session.McrMenu(this, viewModel.input) }
+	private val mcrOverlay by lazy { com.metallic.chiaki.session.McrOverlay(this, viewModel.input, mcrMenu) }
+
+	override fun dispatchKeyEvent(event: KeyEvent): Boolean
+	{
+		// MCR. PST: Volume- minimiza/expande o painel
+		if(event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
+		{
+			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) mcrOverlay.toggle()
+			return true
+		}
+		return viewModel.input.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
+	}
+""")
+    s = need(s, "		setContentView(binding.root)\n",
+"""		setContentView(binding.root)
+		binding.root.post { mcrOverlay.attach() }
+""")
+    return s
+edit(kt + "stream/StreamActivity.kt", p_act)
+
+# 3) pacote paralelo: nao conflita com o Pylux da Play Store
+edit(app + "build.gradle", lambda s: need(s,
+    "        release {\n            minifyEnabled true",
+    "        debug {\n            applicationIdSuffix \".mcr\"\n        }\n        release {\n            minifyEnabled true"))
+edit(app + "build.gradle", lambda s: re.sub(
+    r'abiFilters\s+"arm64-v8a"[^\n]*', 'abiFilters "arm64-v8a"', s, count=1) if 'abiFilters "arm64-v8a",' in s else s)
+edit(src + "AndroidManifest.xml", lambda s: need(s,
+    'android:authorities="com.pylux.stream.fileprovider"',
+    'android:authorities="${applicationId}.fileprovider"'))
+edit(kt + "common/LogManager.kt", lambda s: need(s,
+    'val fileProviderAuthority = "com.pylux.stream.fileprovider"',
+    'val fileProviderAuthority = com.pylux.stream.BuildConfig.APPLICATION_ID + ".fileprovider"'))
+for f in glob.glob(src + "res/values*/strings.xml"):
+    t = open(f, encoding="utf-8").read()
+    n = re.sub(r'(<string name="app_name"[^>]*>)[^<]*(</string>)', r'\1MCR PST\2', t)
+    if n != t: open(f, "w", encoding="utf-8").write(n)
+print("ok")
