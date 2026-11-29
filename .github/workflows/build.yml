@@ -1,0 +1,49 @@
+name: Build MCR PST (Pylux)
+on: [workflow_dispatch]
+jobs:
+  build:
+    runs-on: ubuntu-22.04
+    steps:
+      - uses: actions/checkout@v4
+        with: { path: mcr }
+      - uses: actions/checkout@v4
+        with:
+          repository: ForWard-Technologies-LLC/Pylux
+          ref: master
+          path: src
+          submodules: false
+      - name: Submodulos (best effort)
+        run: |
+          cd src
+          git submodule sync --recursive || true
+          git submodule update --init --recursive --depth 1 || true
+          ls android/app/src/main/cpp/oboe | head -3 || true
+      - name: Aplicar patch MCR PST
+        run: cd src && python3 ../mcr/apply_pylux.py
+      - uses: actions/setup-java@v4
+        with: { distribution: temurin, java-version: 21 }
+      - name: Instalar protoc e protobuf (python)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y protobuf-compiler
+          pip3 install "protobuf==3.20.3"
+      - name: Instalar NDK e CMake
+        run: |
+          SDKM=$(ls -d $ANDROID_HOME/cmdline-tools/*/bin/sdkmanager | head -1)
+          yes | $SDKM --licenses > /dev/null || true
+          $SDKM "ndk;28.2.13676358" "cmake;3.30.4" "platforms;android-35" "build-tools;35.0.0"
+      - name: Corrigir Oboe (assert sem cassert)
+        run: |
+          for d in $(find src -type d -name oboe -not -path "*/.git/*"); do
+            grep -rlE '\bassert\(' "$d/src" "$d/include" 2>/dev/null | grep -E '\.(cpp|h)$' | while read f; do
+              grep -q '<cassert>' "$f" || sed -i '1i #include <cassert>' "$f"
+            done
+          done
+      - name: Compilar APK
+        env:
+          CXXFLAGS: "-include cassert"
+        run: cd src/android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - uses: actions/upload-artifact@v4
+        with:
+          name: MCR-PST-Pylux-debug-apk
+          path: src/android/app/build/outputs/apk/debug/*.apk
