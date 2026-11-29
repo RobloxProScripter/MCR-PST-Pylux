@@ -18,7 +18,7 @@ def need(s, old, new):
     return s.replace(old, new, 1)
 
 # 1) Arquivos novos
-for f in ("AutoClicker.kt", "McrEngine.kt", "McrMenu.kt"):
+for f in ("AutoClicker.kt", "McrEngine.kt", "McrMenu.kt", "McrOverlay.kt"):
     shutil.copy(os.path.join(here, f), kt + "session/" + f)
 
 # 2) StreamInput
@@ -100,23 +100,29 @@ def p_input(s):
     return s
 edit(kt + "session/StreamInput.kt", p_input)
 
-# 2b) StreamActivity: Volume- abre o menu
+# 2b) StreamActivity: painel flutuante; Volume- minimiza/expande
 def p_act(s):
-    return need(s,
+    s = need(s,
 "	override fun dispatchKeyEvent(event: KeyEvent) = viewModel.input.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)\n",
 """	private val mcrMenu by lazy { com.metallic.chiaki.session.McrMenu(this, viewModel.input) }
+	private val mcrOverlay by lazy { com.metallic.chiaki.session.McrOverlay(this, viewModel.input, mcrMenu) }
 
 	override fun dispatchKeyEvent(event: KeyEvent): Boolean
 	{
-		// MCR. PST: Volume- abre o menu
+		// MCR. PST: Volume- minimiza/expande o painel
 		if(event.keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)
 		{
-			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) mcrMenu.show()
+			if(event.action == KeyEvent.ACTION_DOWN && event.repeatCount == 0) mcrOverlay.toggle()
 			return true
 		}
 		return viewModel.input.dispatchKeyEvent(event) || super.dispatchKeyEvent(event)
 	}
 """)
+    s = need(s, "		setContentView(binding.root)\n",
+"""		setContentView(binding.root)
+		binding.root.post { mcrOverlay.attach() }
+""")
+    return s
 edit(kt + "stream/StreamActivity.kt", p_act)
 
 # 3) pacote paralelo: nao conflita com o Pylux da Play Store
